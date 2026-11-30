@@ -22,6 +22,7 @@ import type {
   CropListingRow,
   DemoAccountRow,
   EarlyOrderRow,
+  InvoiceRow,
   NotificationRow,
   PlatformUser,
   RewardTxRow,
@@ -68,6 +69,7 @@ function AppContent() {
   const [bids, setBids] = useState<BidRow[]>([]);
   const [earlyOrders, setEarlyOrders] = useState<EarlyOrderRow[]>([]);
   const [transactions, setTransactions] = useState<TransactionRow[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [wallet, setWallet] = useState<WalletRow | null>(null);
   const [walletHistory, setWalletHistory] = useState<WalletTxRow[]>([]);
   const [rewards, setRewards] = useState<RewardsRow | null>(null);
@@ -95,6 +97,7 @@ function AppContent() {
         bidsRes,
         eoRes,
         txRes,
+        invRes,
         walletRes,
         rewardsRes,
         notifRes,
@@ -106,6 +109,7 @@ function AppContent() {
         apiFetch<{ bids: BidRow[] }>('/api/bids'),
         apiFetch<{ earlyOrders: EarlyOrderRow[] }>('/api/early-orders'),
         apiFetch<{ transactions: TransactionRow[] }>('/api/transactions'),
+        apiFetch<{ invoices: InvoiceRow[] }>('/api/invoices'),
         apiFetch<{ wallet: WalletRow; history: WalletTxRow[] }>('/api/wallet'),
         apiFetch<{ rewards: RewardsRow; history: RewardTxRow[] }>('/api/rewards'),
         apiFetch<{ notifications: NotificationRow[] }>('/api/notifications'),
@@ -122,6 +126,7 @@ function AppContent() {
       setBids(bidsRes.bids);
       setEarlyOrders(eoRes.earlyOrders);
       setTransactions(txRes.transactions);
+      setInvoices(invRes.invoices);
       setWallet(walletRes.wallet);
       setWalletHistory(walletRes.history);
       setRewards(rewardsRes.rewards);
@@ -151,6 +156,7 @@ function AppContent() {
           'bid:rejected',
           'listing:created',
           'early_order:updated',
+          'invoice:generated',
           'notification:new',
           'rewards:updated',
         ].includes(ev.type)
@@ -297,6 +303,18 @@ function AppContent() {
             <TransactionsView
               user={user}
               transactions={transactions}
+              invoices={invoices}
+              onRefresh={loadWorkspaceData}
+            />
+          }
+        />
+        <Route
+          path="/invoices"
+          element={
+            <TransactionsView
+              user={user}
+              transactions={transactions}
+              invoices={invoices}
               onRefresh={loadWorkspaceData}
             />
           }

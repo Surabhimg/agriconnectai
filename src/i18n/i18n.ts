@@ -369,7 +369,7 @@ const enTranslation = {
     marketplace: 'Live Marketplace',
     myCrops: 'My Crop Listings',
     earlyOrders: 'Perishable Early Orders',
-    transactions: 'Transactions & Receipts',
+    transactions: 'Invoices & Reports',
     wallet: 'Sandbox Wallet',
     rewards: 'Farmer Rewards',
     tradingCentre: 'Trading Centre Hub',

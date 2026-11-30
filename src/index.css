@@ -39,3 +39,25 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  .lg\:pl-68 {
+    padding-left: 0 !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #1c2b1f !important;
+  }
+
+  .print-sheet {
+    box-shadow: none !important;
+    border-color: #d9d0b4 !important;
+  }
+}

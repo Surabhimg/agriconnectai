@@ -1,6 +1,6 @@
 {
   "name": "AgriConnect AI",
   "description": "Direct farmer-to-buyer crop marketplace, competitive bidding platform, and AI agricultural assistant in English and Kannada.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

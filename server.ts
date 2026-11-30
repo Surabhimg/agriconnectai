@@ -14,6 +14,18 @@ import {
 } from '@google/genai';
 import { initDatabase, sqlite } from './server/db.ts';
 import {
+  buildTransactionReport,
+  ensureInvoicesBackfilled,
+  generateInvoiceForEarlyOrder,
+  generateInvoiceForTransaction,
+  queryScopedInvoices,
+  renderInvoiceHtml,
+  renderTransactionReportCsv,
+  renderTransactionReportHtml,
+  syncInvoicePaymentStatus,
+  syncInvoiceRefundStatus,
+} from './server/invoices.ts';
+import {
   rateLimit,
   requireAuth,
   requireRole,
@@ -24,6 +36,7 @@ import {
 } from './server/auth.ts';
 
 initDatabase();
+ensureInvoicesBackfilled();
 
 const SUPPORTED_LANGUAGE_NAMES: Record<string, string> = {
   en: 'English',
@@ -54,7 +67,7 @@ const SUPPORTED_LANGUAGE_NAMES: Record<string, string> = {
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '6mb' }));
 app.use('/api', rateLimit(180, 60_000));
 
 // Create HTTP server + Native WebSocket Server on the same port (3000)
@@ -697,8 +710,10 @@ app.post(
 
     const updatedListing = sqlite.prepare('SELECT * FROM crop_listings WHERE id = ?').get(listing.id);
     const tx = sqlite.prepare('SELECT * FROM transactions WHERE id = ?').get(txId);
-    broadcastEvent('bid:accepted', { listing: updatedListing, transaction: tx });
-    res.json({ transaction: tx, listing: updatedListing, pointsAwarded: 100 });
+    const invoice = generateInvoiceForTransaction(txId);
+    broadcastEvent('bid:accepted', { listing: updatedListing, transaction: tx, invoice });
+    broadcastEvent('invoice:generated', { invoice });
+    res.json({ transaction: tx, invoice, listing: updatedListing, pointsAwarded: 100 });
   },
 );
 
@@ -884,8 +899,10 @@ app.post(
     });
 
     const updated = sqlite.prepare('SELECT * FROM early_orders WHERE id = ?').get(eo.id);
+    const invoice = generateInvoiceForEarlyOrder(eo.id);
     broadcastEvent('early_order:updated', updated);
-    res.json({ earlyOrder: updated, pointsAwarded: 30 });
+    if (invoice) broadcastEvent('invoice:generated', { invoice });
+    res.json({ earlyOrder: updated, invoice, pointsAwarded: 30 });
   },
 );
 
@@ -946,8 +963,10 @@ app.post(
       referenceId: eo.id,
     });
 
+    syncInvoiceRefundStatus(eo.id);
     const updated = sqlite.prepare('SELECT * FROM early_orders WHERE id = ?').get(eo.id);
     broadcastEvent('early_order:updated', updated);
+    broadcastEvent('invoice:generated', { earlyOrderId: eo.id });
     res.json({ earlyOrder: updated, refundedAmount: eo.advance_amount });
   },
 );
@@ -989,6 +1008,121 @@ app.get('/api/transactions', requireAuth, (req: AuthedRequest, res: Response) =>
           .prepare('SELECT * FROM transactions WHERE farmer_id = ? OR buyer_id = ? ORDER BY created_at DESC')
           .all(req.user!.id, req.user!.id);
   res.json({ transactions: rows });
+});
+
+app.get('/api/invoices', requireAuth, (req: AuthedRequest, res: Response) => {
+  const invoices = queryScopedInvoices(req.user!.id, req.user!.role, {
+    status: typeof req.query.status === 'string' ? req.query.status : undefined,
+    crop: typeof req.query.crop === 'string' ? req.query.crop : undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    from: typeof req.query.from === 'string' ? req.query.from : undefined,
+    to: typeof req.query.to === 'string' ? req.query.to : undefined,
+  });
+  res.json({ invoices });
+});
+
+app.get('/api/invoices/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  const inv = sqlite.prepare('SELECT * FROM invoices WHERE id = ?').get(req.params.id) as
+    | { id: string; farmer_id: string; buyer_id: string }
+    | undefined;
+  if (!inv) {
+    res.status(404).json({ error: 'Invoice not found.' });
+    return;
+  }
+  const isAllowed =
+    req.user!.role === 'admin' ||
+    req.user!.role === 'trading_centre' ||
+    inv.farmer_id === req.user!.id ||
+    inv.buyer_id === req.user!.id;
+  if (!isAllowed) {
+    res.status(403).json({ error: 'Unauthorized to view this invoice.' });
+    return;
+  }
+  res.json({ invoice: inv });
+});
+
+app.get('/api/invoices/:id/html', requireAuth, (req: AuthedRequest, res: Response) => {
+  const inv = sqlite.prepare('SELECT * FROM invoices WHERE id = ?').get(req.params.id) as
+    | Parameters<typeof renderInvoiceHtml>[0]
+    | undefined;
+  if (!inv) {
+    res.status(404).json({ error: 'Invoice not found.' });
+    return;
+  }
+  const isAllowed =
+    req.user!.role === 'admin' ||
+    req.user!.role === 'trading_centre' ||
+    inv.farmer_id === req.user!.id ||
+    inv.buyer_id === req.user!.id;
+  if (!isAllowed) {
+    res.status(403).json({ error: 'Unauthorized to download this invoice.' });
+    return;
+  }
+  const html = renderInvoiceHtml(inv);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  if (req.query.download === '1') {
+    res.setHeader('Content-Disposition', `attachment; filename="${inv.invoice_number}.html"`);
+  }
+  res.send(html);
+});
+
+app.post('/api/invoices/generate/:txId', requireAuth, (req: AuthedRequest, res: Response) => {
+  const tx = sqlite.prepare('SELECT id, farmer_id, buyer_id FROM transactions WHERE id = ?').get(req.params.txId) as
+    | { id: string; farmer_id: string; buyer_id: string }
+    | undefined;
+  if (!tx) {
+    res.status(404).json({ error: 'Transaction not found.' });
+    return;
+  }
+  const isAllowed =
+    req.user!.role === 'admin' ||
+    req.user!.role === 'trading_centre' ||
+    tx.farmer_id === req.user!.id ||
+    tx.buyer_id === req.user!.id;
+  if (!isAllowed) {
+    res.status(403).json({ error: 'Unauthorized to generate invoice for this transaction.' });
+    return;
+  }
+  const invoice = generateInvoiceForTransaction(tx.id);
+  broadcastEvent('invoice:generated', { invoice });
+  res.json({ invoice });
+});
+
+app.get('/api/reports/transactions', requireAuth, (req: AuthedRequest, res: Response) => {
+  const report = buildTransactionReport(req.user!.id, req.user!.role, req.user!.fullName, {
+    status: typeof req.query.status === 'string' ? req.query.status : undefined,
+    crop: typeof req.query.crop === 'string' ? req.query.crop : undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    from: typeof req.query.from === 'string' ? req.query.from : undefined,
+    to: typeof req.query.to === 'string' ? req.query.to : undefined,
+  });
+
+  const format = typeof req.query.format === 'string' ? req.query.format.toLowerCase() : 'json';
+  const dateTag = new Date().toISOString().slice(0, 10);
+
+  if (format === 'csv') {
+    const csv = renderTransactionReportCsv(report.invoices);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="agriconnect-transactions-${dateTag}.csv"`,
+    );
+    res.send(csv);
+    return;
+  }
+
+  if (format === 'html') {
+    const html = renderTransactionReportHtml(report);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="agriconnect-statement-${dateTag}.html"`,
+    );
+    res.send(html);
+    return;
+  }
+
+  res.json({ report });
 });
 
 app.get('/api/wallet', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -1084,7 +1218,10 @@ app.post('/api/wallet/pay', requireAuth, (req: AuthedRequest, res: Response) => 
     referenceId: tx.id,
   });
 
-  res.json({ ok: true, receiptCode });
+  const invoice = syncInvoicePaymentStatus(tx.id, receiptCode);
+  broadcastEvent('invoice:generated', { invoice });
+
+  res.json({ ok: true, receiptCode, invoice });
 });
 
 // --- Rewards & Notifications ---
@@ -1558,6 +1695,160 @@ Always label regional benchmark prices and forecasts as Simulated Market Benchma
           ? 'The AI service is momentarily busy. Please tap Send or Speak again in a few seconds.'
           : raw,
     });
+  }
+});
+
+app.post('/api/ai/transcribe', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    res.status(503).json({
+      error: 'Gemini API key is not configured. Add GEMINI_API_KEY in Settings > Secrets.',
+    });
+    return;
+  }
+
+  const { audioBase64, mimeType, language } = req.body ?? {};
+  if (typeof audioBase64 !== 'string' || audioBase64.length < 32) {
+    res.status(400).json({ error: 'No audio recording was received.' });
+    return;
+  }
+
+  const allowedMime =
+    typeof mimeType === 'string' && /^audio\/(webm|mp4|mpeg|wav|ogg|aac|mp3)(;.*)?$/i.test(mimeType)
+      ? mimeType.split(';')[0].toLowerCase()
+      : 'audio/webm';
+
+  const langLabel =
+    typeof language === 'string' && SUPPORTED_LANGUAGE_NAMES[language]
+      ? SUPPORTED_LANGUAGE_NAMES[language]
+      : 'English';
+
+  const aiBeta = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const audioParts = [
+    {
+      inlineData: {
+        mimeType: allowedMime,
+        data: audioBase64,
+      },
+    },
+    {
+      text: `Transcribe the spoken agricultural query accurately in ${langLabel}. Output ONLY the exact transcribed text in the speaker's script without commentary or quotes.`,
+    },
+  ];
+
+  try {
+    let response;
+    try {
+      response = await aiBeta.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: { parts: audioParts },
+      });
+    } catch (primaryErr: unknown) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      if (!msg.includes('404') && !msg.includes('NOT_FOUND')) {
+        throw primaryErr;
+      }
+      const aiDefault = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      response = await aiDefault.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts: audioParts },
+      });
+    }
+
+    const transcript = (response.text || '').trim();
+    if (!transcript) {
+      res.status(422).json({
+        error: 'No clear speech detected in the recording. Please speak closer to your microphone and try again.',
+      });
+      return;
+    }
+
+    res.json({ transcript });
+  } catch (err: unknown) {
+    const raw = err instanceof Error ? err.message : 'Audio transcription failed.';
+    if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
+      res.status(429).json({
+        error: 'Speech transcription rate limit reached. Please wait a few seconds and try again.',
+      });
+      return;
+    }
+    res.status(502).json({ error: raw });
+  }
+});
+
+app.post('/api/ai/speak', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    res.status(503).json({
+      error: 'Gemini API key is not configured. Add GEMINI_API_KEY in Settings > Secrets.',
+    });
+    return;
+  }
+
+  const { text, language } = req.body ?? {};
+  if (typeof text !== 'string' || !text.trim()) {
+    res.status(400).json({ error: 'Text to speak is required.' });
+    return;
+  }
+
+  const langLabel =
+    typeof language === 'string' && SUPPORTED_LANGUAGE_NAMES[language]
+      ? SUPPORTED_LANGUAGE_NAMES[language]
+      : 'English';
+
+  const aiBeta = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  try {
+    const response = await aiBeta.models.generateContent({
+      model: 'gemini-3.8-flash-lite-tts',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Read aloud warmly and clearly in ${langLabel}: ${text.trim().slice(0, 1200)}`,
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Kore' },
+          },
+        },
+      },
+    });
+
+    const audioBase64 =
+      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!audioBase64) {
+      res.status(502).json({ error: 'Unable to synthesize speech audio.' });
+      return;
+    }
+    res.json({ audioBase64, mimeType: 'audio/wav' });
+  } catch (err: unknown) {
+    const raw = err instanceof Error ? err.message : 'TTS generation failed.';
+    if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
+      res.status(429).json({
+        error: 'Voice audio rate limit reached. Please wait a few seconds or use browser audio.',
+      });
+      return;
+    }
+    res.status(502).json({ error: raw });
   }
 });
 

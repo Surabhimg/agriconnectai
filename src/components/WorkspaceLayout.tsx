@@ -278,7 +278,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
 
             <div className="flex items-center gap-2 sm:gap-3">
               <Link
-                to="/assistant?listen=1"
+                to="/assistant"
                 title="Open Multilingual Voice Assistant"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#d99a1e] to-[#e8b24a] text-[#14392a] text-xs font-bold shadow-sm hover:brightness-105 transition-all"
               >

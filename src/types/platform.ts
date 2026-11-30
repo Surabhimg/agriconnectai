@@ -186,3 +186,67 @@ export interface AggregatedEarlyOrder {
   earliest_harvest: string;
   total_value: number;
 }
+
+export interface InvoiceRow {
+  id: string;
+  invoice_number: string;
+  transaction_id: string | null;
+  early_order_id: string | null;
+  farmer_id: string;
+  farmer_name: string;
+  farmer_location: string;
+  buyer_id: string;
+  buyer_name: string;
+  buyer_location: string;
+  crop_name: string;
+  category: string;
+  grade: string;
+  hsn_code: string;
+  quantity: number;
+  unit: string;
+  unit_price: number;
+  subtotal: number;
+  platform_fee: number;
+  gst_rate: number;
+  tax_amount: number;
+  advance_paid: number;
+  net_payable: number;
+  farmer_net_payout: number;
+  middleman_savings: number;
+  settlement_status: 'pending' | 'advance_paid' | 'paid_sandbox' | 'refunded';
+  receipt_code: string;
+  verification_hash: string;
+  issued_at: string;
+  paid_at: string | null;
+}
+
+export interface ReportCropBreakdown {
+  crop_name: string;
+  invoice_count: number;
+  total_quantity: number;
+  unit: string;
+  gross_value: number;
+  avg_rate: number;
+}
+
+export interface TransactionReportData {
+  generatedAt: string;
+  scopeLabel: string;
+  summary: {
+    totalInvoices: number;
+    paidCount: number;
+    pendingCount: number;
+    advanceCount: number;
+    refundedCount: number;
+    grossTradeVolume: number;
+    settledVolume: number;
+    pendingBalance: number;
+    advanceHeldVolume: number;
+    estimatedMiddlemanSavings: number;
+    farmerCommissionTotal: number;
+    totalQuantity: number;
+  };
+  cropBreakdown: ReportCropBreakdown[];
+  invoices: InvoiceRow[];
+}
+

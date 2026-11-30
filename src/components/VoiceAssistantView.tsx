@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Mic,
-  MicOff,
+  Square,
   Volume2,
   VolumeX,
   Send,
@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Globe,
   RotateCcw,
+  Radio,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { apiFetch } from '../lib/apiClient.ts';
@@ -65,6 +66,8 @@ interface SpeechRecognitionInstance {
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
 
+type MicEngine = 'recorder' | 'browser_stt';
+
 function detectVoiceRouteCommand(text: string): string | null {
   const lower = text.toLowerCase();
   if (lower.includes('open marketplace') || lower.includes('ಮಾರುಕಟ್ಟೆ ತೆರೆ') || lower.includes('मंडी खोलो')) {
@@ -82,6 +85,39 @@ function detectVoiceRouteCommand(text: string): string | null {
   return null;
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const dataUrl = String(reader.result || '');
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('Failed to encode audio recording.'));
+        return;
+      }
+      resolve(dataUrl.slice(commaIdx + 1));
+    };
+    reader.onerror = () => reject(new Error('Unable to read recorded audio.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function getPreferredRecorderMimeType(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return '';
+}
+
 interface VoiceAssistantViewProps {
   user: PlatformUser;
   onChangeLanguage: (lang: SupportedLang) => void;
@@ -93,17 +129,19 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
 }) => {
   const { i18n } = useTranslation();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
 
   const initialMeta = getLanguageMeta(i18n.language);
 
   const [voiceLang, setVoiceLang] = useState<SupportedLang>(initialMeta.code);
+  const [micEngine, setMicEngine] = useState<MicEngine>('recorder');
   const [input, setInput] = useState('');
   const [interimText, setInterimText] = useState('');
-  const [listening, setListening] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [audioLevel, setAudioLevel] = useState(0);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [ttsNotice, setTtsNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [messages, setMessages] = useState<VoiceMessage[]>([
@@ -117,7 +155,14 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   ]);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const voiceMeta = getLanguageMeta(voiceLang);
@@ -130,6 +175,12 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         (window as unknown as { webkitSpeechRecognition?: SpeechRecognitionCtor })
           .webkitSpeechRecognition,
     );
+
+  const mediaRecorderSupported =
+    typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== 'undefined';
 
   const ttsSupported =
     typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -155,32 +206,89 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, interimText]);
+  }, [messages, interimText, transcribing]);
+
+  const cleanupRecorderResources = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setAudioLevel(0);
+    setRecordSeconds(0);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupRecorderResources();
+      recognitionRef.current?.stop();
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+      if (ttsSupported) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [cleanupRecorderResources, ttsSupported]);
 
   const stopSpeaking = useCallback(() => {
     if (ttsSupported) {
       window.speechSynthesis.cancel();
     }
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      audioPlayerRef.current = null;
+    }
     setSpeakingId(null);
   }, [ttsSupported]);
 
-  const speakMessage = useCallback(
-    (msg: VoiceMessage) => {
-      if (!ttsSupported) return;
-      window.speechSynthesis.cancel();
-      setTtsNotice('');
+  const playServerTts = useCallback(
+    async (msg: VoiceMessage) => {
+      const textToRead = (msg.speechText || msg.text).trim();
+      if (!textToRead) return;
+      try {
+        setSpeakingId(msg.id);
+        const res = await apiFetch<{ audioBase64: string; mimeType: string }>('/api/ai/speak', {
+          method: 'POST',
+          body: JSON.stringify({ text: textToRead, language: msg.lang }),
+        });
+        const audio = new Audio(`data:${res.mimeType};base64,${res.audioBase64}`);
+        audioPlayerRef.current = audio;
+        audio.onended = () => setSpeakingId(null);
+        audio.onerror = () => setSpeakingId(null);
+        await audio.play();
+      } catch {
+        setSpeakingId(null);
+      }
+    },
+    [],
+  );
 
-      const textToRead = msg.speechText || msg.text;
+  const speakMessage = useCallback(
+    (msg: VoiceMessage, forceAiAudio = false) => {
+      stopSpeaking();
+      const textToRead = (msg.speechText || msg.text).trim();
       if (!textToRead) return;
 
       const meta = getLanguageMeta(msg.lang);
-      const utterance = new SpeechSynthesisUtterance(textToRead);
-      utterance.lang = meta.bcp47;
-
       const voices =
-        voicesRef.current.length > 0
+        ttsSupported && voicesRef.current.length > 0
           ? voicesRef.current
-          : window.speechSynthesis.getVoices();
+          : ttsSupported
+            ? window.speechSynthesis.getVoices()
+            : [];
 
       const exact = voices.find(
         (v) => v.lang.toLowerCase() === meta.bcp47.toLowerCase(),
@@ -188,29 +296,23 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       const prefix = voices.find((v) =>
         v.lang.toLowerCase().startsWith(meta.code.toLowerCase()),
       );
-      const hindiFallback = voices.find((v) =>
-        v.lang.toLowerCase().startsWith('hi'),
-      );
 
-      if (exact) {
-        utterance.voice = exact;
-      } else if (prefix) {
-        utterance.voice = prefix;
-      } else if (voices.length > 0 && meta.code !== 'en') {
-        if (hindiFallback) utterance.voice = hindiFallback;
-        setTtsNotice(
-          `Your device/browser does not have a built-in ${meta.label} voice installed; reading with closest available browser speech engine.`,
-        );
+      if (!forceAiAudio && ttsSupported && (exact || prefix)) {
+        const utterance = new SpeechSynthesisUtterance(textToRead);
+        utterance.lang = meta.bcp47;
+        utterance.voice = exact || prefix || null;
+        utterance.rate = 0.96;
+        utterance.onstart = () => setSpeakingId(msg.id);
+        utterance.onend = () => setSpeakingId(null);
+        utterance.onerror = () => setSpeakingId(null);
+        window.speechSynthesis.speak(utterance);
+        return;
       }
 
-      utterance.rate = 0.96;
-      utterance.onstart = () => setSpeakingId(msg.id);
-      utterance.onend = () => setSpeakingId(null);
-      utterance.onerror = () => setSpeakingId(null);
-
-      window.speechSynthesis.speak(utterance);
+      // Use Gemini AI WAV voice when browser lacks regional voice or user taps Natural AI Voice
+      playServerTts(msg);
     },
-    [ttsSupported],
+    [ttsSupported, stopSpeaking, playServerTts],
   );
 
   const submitQuery = useCallback(
@@ -293,7 +395,145 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     [busy, voiceLang, messages, autoSpeak, speakMessage, navigate],
   );
 
-  const startListening = useCallback(() => {
+  // --- Universal Microphone Recording (getUserMedia + MediaRecorder + Gemini Audio Transcribe) ---
+  const startUniversalRecorder = useCallback(async () => {
+    setError('');
+    stopSpeaking();
+
+    if (!mediaRecorderSupported) {
+      setError(
+        'Microphone recording is unavailable in this browser context. Please open in HTTPS or a modern browser (Chrome, Edge, Safari, Firefox).',
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      streamRef.current = stream;
+
+      // Live audio level meter so user gets immediate visual feedback
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        audioCtxRef.current = ctx;
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        source.connect(analyser);
+        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+        const updateMeter = () => {
+          analyser.getByteFrequencyData(dataArray);
+          let sum = 0;
+          for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+          const avg = sum / dataArray.length;
+          setAudioLevel(Math.min(100, Math.round((avg / 128) * 100)));
+          rafRef.current = requestAnimationFrame(updateMeter);
+        };
+        rafRef.current = requestAnimationFrame(updateMeter);
+      }
+
+      const preferredMime = getPreferredRecorderMimeType();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          chunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const mimeType = recorder.mimeType || preferredMime || 'audio/webm';
+        const audioBlob = new Blob(chunksRef.current, { type: mimeType });
+        chunksRef.current = [];
+        cleanupRecorderResources();
+        setRecording(false);
+
+        if (audioBlob.size < 400) {
+          setError('Recording was too short. Hold or speak for at least 1 second, then tap Stop & Send.');
+          return;
+        }
+
+        setTranscribing(true);
+        try {
+          const audioBase64 = await blobToBase64(audioBlob);
+          const res = await apiFetch<{ transcript: string }>('/api/ai/transcribe', {
+            method: 'POST',
+            body: JSON.stringify({
+              audioBase64,
+              mimeType,
+              language: voiceLang,
+            }),
+          });
+          setTranscribing(false);
+          await submitQuery(res.transcript, voiceLang, true);
+        } catch (err: unknown) {
+          setTranscribing(false);
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Could not transcribe audio. Please speak clearly or type below.',
+          );
+        }
+      };
+
+      recorderRef.current = recorder;
+      recorder.start(250);
+      setRecording(true);
+      setRecordSeconds(0);
+      timerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => {
+          if (s >= 29) {
+            recorderRef.current?.stop();
+            return s;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch (err: unknown) {
+      cleanupRecorderResources();
+      setRecording(false);
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setError(
+          'Microphone permission is blocked. Click the lock/mic icon in your browser address bar to allow microphone access, or open this app in a standalone tab.',
+        );
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setError('No microphone device was found. Connect a microphone or headset and try again.');
+      } else if (name === 'NotReadableError') {
+        setError('Your microphone is currently in use by another application. Close other audio apps and retry.');
+      } else {
+        setError(
+          err instanceof Error
+            ? `Microphone unavailable (${err.message}). Allow mic access or tap a quick prompt below.`
+            : 'Unable to access microphone.',
+        );
+      }
+    }
+  }, [mediaRecorderSupported, stopSpeaking, cleanupRecorderResources, voiceLang, submitQuery]);
+
+  const stopUniversalRecorder = useCallback(() => {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    } else {
+      cleanupRecorderResources();
+      setRecording(false);
+    }
+  }, [cleanupRecorderResources]);
+
+  // --- Browser Live Speech Recognition (Optional Mode with Auto-Fallback to Universal Mic) ---
+  const startBrowserSpeech = useCallback(() => {
     setError('');
     stopSpeaking();
 
@@ -304,9 +544,8 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
 
     if (!Ctor) {
-      setError(
-        'Browser speech recognition is not supported here. Type your question or tap any quick prompt below.',
-      );
+      setMicEngine('recorder');
+      startUniversalRecorder();
       return;
     }
 
@@ -320,7 +559,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       let finalTranscript = '';
 
       recognition.onstart = () => {
-        setListening(true);
+        setRecording(true);
         setInterimText('');
       };
 
@@ -339,18 +578,27 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       };
 
       recognition.onerror = (ev) => {
-        setListening(false);
-        if (ev.error === 'language-not-supported') {
+        setRecording(false);
+        if (
+          ev.error === 'network' ||
+          ev.error === 'service-not-allowed' ||
+          ev.error === 'language-not-supported'
+        ) {
+          setMicEngine('recorder');
           setError(
-            `Browser mic STT does not have an offline pack for ${voiceMeta.label} (${voiceMeta.bcp47}). You can tap a ${voiceMeta.native} prompt or type below — the AI will reply in ${voiceMeta.native}.`,
+            `Switched to Universal Mic Recording because Browser Live Dictation returned "${ev.error}" for ${voiceMeta.label}. Tap the microphone again to record cleanly.`,
+          );
+        } else if (ev.error === 'not-allowed') {
+          setError(
+            'Microphone permission was denied. Allow microphone access in your browser bar and try again.',
           );
         } else if (ev.error !== 'aborted') {
-          setError(`Microphone notice (${ev.error}). Check browser mic permission or tap a prompt below.`);
+          setError(`Speech recognition notice (${ev.error}). Try Universal Mic Recording mode.`);
         }
       };
 
       recognition.onend = () => {
-        setListening(false);
+        setRecording(false);
         const captured = finalTranscript.trim();
         if (captured) {
           submitQuery(captured, voiceLang, true);
@@ -360,31 +608,36 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
-      setListening(false);
-      setError('Unable to start browser microphone. Check mic permissions.');
+      setRecording(false);
+      setMicEngine('recorder');
+      startUniversalRecorder();
     }
-  }, [voiceLang, voiceMeta.bcp47, voiceMeta.label, voiceMeta.native, stopSpeaking, submitQuery]);
+  }, [voiceLang, voiceMeta.bcp47, voiceMeta.label, stopSpeaking, submitQuery, startUniversalRecorder]);
 
-  const stopListening = useCallback(() => {
-    recognitionRef.current?.stop();
-    setListening(false);
-  }, []);
-
-  useEffect(() => {
-    if (searchParams.get('listen') === '1') {
-      setSearchParams({}, { replace: true });
-      if (speechApiSupported && !listening) {
-        startListening();
+  const handleMicToggle = () => {
+    if (transcribing || busy) return;
+    if (recording) {
+      if (micEngine === 'recorder') {
+        stopUniversalRecorder();
+      } else {
+        recognitionRef.current?.stop();
+        setRecording(false);
       }
+      return;
     }
-  }, [searchParams, setSearchParams, speechApiSupported, listening, startListening]);
+
+    if (micEngine === 'recorder') {
+      startUniversalRecorder();
+    } else {
+      startBrowserSpeech();
+    }
+  };
 
   const handleSelectVoiceLang = (lang: SupportedLang) => {
     const meta = getLanguageMeta(lang);
     setVoiceLang(lang);
     onChangeLanguage(lang);
     stopSpeaking();
-    setTtsNotice('');
     setMessages((prev) => [
       ...prev,
       {
@@ -410,6 +663,8 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     ]);
   };
 
+  const meterBars = [18, 35, 55, 75, 92];
+
   return (
     <div className="space-y-6 max-w-5xl">
       {/* Header Banner */}
@@ -424,12 +679,11 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               {voiceMeta.native} ({voiceMeta.label}) Voice Assistant
             </h1>
             <p className="text-xs sm:text-sm text-[#dce6d1]">
-              Supports English and all 22 Scheduled Indian Languages with live crop bids, market benchmarks, transport estimates, and price forecasts.
+              Universal Microphone recording + spoken replies across English and all 22 Scheduled Indian Languages.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Full 23-Language Selector */}
             <select
               value={voiceLang}
               onChange={(e) => handleSelectVoiceLang(e.target.value as SupportedLang)}
@@ -470,45 +724,119 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       {/* Primary Mic Control + Quick Multilingual Prompts */}
       <section className="grid lg:grid-cols-12 gap-5">
         <div className="lg:col-span-4 rounded-3xl bg-[#fffef9] dark:bg-[#18231a] border border-[#e3dac0] dark:border-[#2b3a2c] p-5 flex flex-col items-center text-center justify-between space-y-4 shadow-sm">
-          <div className="space-y-1">
+          <div className="space-y-1.5 w-full">
             <div className="text-xs font-semibold uppercase tracking-wider text-[#d99a1e] inline-flex items-center gap-1.5">
               <Globe className="w-3.5 h-3.5" />
               {voiceMeta.label} ({voiceMeta.bcp47})
             </div>
             <h2 className="font-display text-lg font-bold">
-              {listening ? 'Listening... Speak Now' : `Tap Mic (${voiceMeta.native})`}
+              {recording
+                ? micEngine === 'recorder'
+                  ? `Recording (${recordSeconds}s) · Tap to Send`
+                  : 'Listening... Speak Now'
+                : transcribing
+                  ? 'Transcribing Speech...'
+                  : `Tap Mic to Speak (${voiceMeta.native})`}
             </h2>
+
+            {/* Mic Engine Toggle */}
+            <div className="inline-flex items-center bg-[#f3efe0] dark:bg-[#111b13] border border-[#e3dac0] dark:border-[#2b3a2c] rounded-full p-0.5 text-[11px]">
+              <button
+                type="button"
+                disabled={recording}
+                onClick={() => setMicEngine('recorder')}
+                className={`px-2.5 py-1 rounded-full font-semibold transition-colors ${
+                  micEngine === 'recorder'
+                    ? 'bg-[#16452d] text-[#fffef9]'
+                    : 'text-[#667060] dark:text-[#a8b5a0]'
+                }`}
+              >
+                Universal AI Mic
+              </button>
+              {speechApiSupported && (
+                <button
+                  type="button"
+                  disabled={recording}
+                  onClick={() => setMicEngine('browser_stt')}
+                  className={`px-2.5 py-1 rounded-full font-semibold transition-colors ${
+                    micEngine === 'browser_stt'
+                      ? 'bg-[#16452d] text-[#fffef9]'
+                      : 'text-[#667060] dark:text-[#a8b5a0]'
+                  }`}
+                >
+                  Browser Live STT
+                </button>
+              )}
+            </div>
           </div>
 
           <button
             type="button"
-            onClick={listening ? stopListening : startListening}
-            aria-label={listening ? 'Stop voice recognition' : 'Start voice recognition'}
-            className={`w-24 h-24 rounded-full flex items-center justify-center shadow-xl transition-all ${
-              listening
+            disabled={transcribing || busy}
+            onClick={handleMicToggle}
+            aria-label={recording ? 'Stop recording and send voice' : 'Start microphone'}
+            className={`w-24 h-24 rounded-full flex flex-col items-center justify-center shadow-xl transition-all disabled:opacity-50 ${
+              recording
                 ? 'bg-[#b23a2b] text-white scale-105 ring-8 ring-[#b23a2b]/25'
                 : 'bg-gradient-to-br from-[#16452d] to-[#2e8b57] text-[#fffef9] hover:scale-105 ring-4 ring-[#d99a1e]/30'
             }`}
           >
-            {listening ? <MicOff className="w-9 h-9" /> : <Mic className="w-9 h-9" />}
+            {recording ? (
+              <>
+                <Square className="w-7 h-7 mb-1 fill-current" />
+                <span className="text-[10px] font-bold uppercase tracking-wider">Send</span>
+              </>
+            ) : (
+              <Mic className="w-9 h-9" />
+            )}
           </button>
+
+          {/* Live Microphone Audio Level Meter while Recording */}
+          {recording && micEngine === 'recorder' && (
+            <div className="w-full space-y-1.5">
+              <div className="flex items-end justify-center gap-1.5 h-8">
+                {meterBars.map((threshold, idx) => {
+                  const active = audioLevel >= threshold * 0.45;
+                  return (
+                    <div
+                      key={idx}
+                      className={`w-2.5 rounded-full transition-all duration-75 ${
+                        active ? 'bg-[#2e8b57] dark:bg-[#6cc08a]' : 'bg-[#e3dac0] dark:bg-[#2b3a2c]'
+                      }`}
+                      style={{
+                        height: active
+                          ? `${Math.max(10, Math.min(32, 10 + audioLevel * 0.25))}px`
+                          : '8px',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+              <div className="text-[11px] font-medium text-[#16452d] dark:text-[#6cc08a] inline-flex items-center gap-1 tabular-nums">
+                <Radio className="w-3 h-3" />
+                <span>Mic Active · Tap Stop button above when finished</span>
+              </div>
+            </div>
+          )}
 
           {interimText ? (
             <div className="w-full rounded-2xl bg-[#f3efe0] dark:bg-[#111b13] p-3 text-xs font-medium text-[#1c2b1f] dark:text-[#efe9d6]">
               &ldquo;{interimText}&rdquo;
             </div>
           ) : (
-            <p className="text-xs text-[#667060] dark:text-[#a8b5a0] leading-relaxed">
-              {speechApiSupported
-                ? `Speak in ${voiceMeta.native} or tap any prompt on the right.`
-                : 'Live browser mic unavailable — tap any regional voice prompt or type below.'}
-            </p>
+            !recording && (
+              <p className="text-xs text-[#667060] dark:text-[#a8b5a0] leading-relaxed">
+                {micEngine === 'recorder'
+                  ? `Tap Mic, speak your question in ${voiceMeta.native}, then tap Send.`
+                  : 'Browser Live Speech mode active (auto-falls back to Universal AI Mic if unsupported).'}
+              </p>
+            )
           )}
 
           {/* Quick Language Chips */}
           <div className="w-full pt-2 border-t border-[#e3dac0] dark:border-[#2b3a2c] space-y-2">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[#667060] dark:text-[#a8b5a0]">
-              Popular Regional Voices
+              Quick Language Switch
             </div>
             <div className="flex flex-wrap justify-center gap-1.5">
               {(['en', 'kn', 'hi', 'ta', 'te', 'mr', 'ml', 'gu', 'bn', 'pa', 'or', 'ur'] as SupportedLang[]).map(
@@ -565,25 +893,34 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                   {m.role === 'assistant' && (
                     <div className="pt-2 border-t border-[#e3dac0]/70 dark:border-[#2b3a2c] flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-2">
-                        {ttsSupported && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            speakingId === m.id ? stopSpeaking() : speakMessage(m, false)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#16452d] text-[#fffef9] font-semibold hover:brightness-110"
+                        >
+                          {speakingId === m.id ? (
+                            <>
+                              <VolumeX className="w-3.5 h-3.5" />
+                              <span>Stop Audio</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="w-3.5 h-3.5" />
+                              <span>Listen ({msgMeta.native})</span>
+                            </>
+                          )}
+                        </button>
+
+                        {speakingId !== m.id && (
                           <button
                             type="button"
-                            onClick={() =>
-                              speakingId === m.id ? stopSpeaking() : speakMessage(m)
-                            }
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#16452d] text-[#fffef9] font-semibold hover:brightness-110"
+                            onClick={() => speakMessage(m, true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#e3dac0] dark:border-[#2b3a2c] text-[11px] font-semibold hover:border-[#d99a1e]"
+                            title="Play high-clarity server AI voice"
                           >
-                            {speakingId === m.id ? (
-                              <>
-                                <VolumeX className="w-3.5 h-3.5" />
-                                <span>Stop Audio</span>
-                              </>
-                            ) : (
-                              <>
-                                <Volume2 className="w-3.5 h-3.5" />
-                                <span>Listen ({msgMeta.native})</span>
-                              </>
-                            )}
+                            AI Voice
                           </button>
                         )}
 
@@ -610,18 +947,18 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               );
             })}
 
+            {transcribing && (
+              <div className="rounded-2xl bg-[#f3efe0]/80 dark:bg-[#111b13] p-4 text-xs text-[#16452d] dark:text-[#6cc08a] max-w-[75%]">
+                Transcribing your {voiceMeta.native} voice recording...
+              </div>
+            )}
+
             {busy && (
-              <div className="rounded-2xl bg-[#f3efe0]/80 dark:bg-[#111b13] p-4 text-xs text-[#667060] dark:text-[#a8b5a0] max-w-[70%]">
+              <div className="rounded-2xl bg-[#f3efe0]/80 dark:bg-[#111b13] p-4 text-xs text-[#667060] dark:text-[#a8b5a0] max-w-[75%]">
                 Checking live bids, market prices & transport tools in {voiceMeta.native}...
               </div>
             )}
           </div>
-
-          {ttsNotice && (
-            <div className="rounded-xl bg-[#d99a1e]/15 border border-[#d99a1e]/40 px-3.5 py-2 text-xs text-[#1c2b1f] dark:text-[#efe9d6]">
-              {ttsNotice}
-            </div>
-          )}
 
           {error && (
             <div className="rounded-xl bg-[#b23a2b]/10 border border-[#b23a2b]/30 px-3.5 py-2.5 text-xs text-[#b23a2b] dark:text-[#f28b7d]">
@@ -639,7 +976,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                 <button
                   key={prompt}
                   type="button"
-                  disabled={busy}
+                  disabled={busy || transcribing}
                   onClick={() => submitQuery(prompt, voiceLang, autoSpeak)}
                   className="text-left px-3 py-1.5 rounded-full bg-[#f3efe0] dark:bg-[#111b13] hover:border-[#d99a1e] border border-[#e3dac0] dark:border-[#2b3a2c] text-xs font-medium transition-colors"
                 >
@@ -666,7 +1003,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
             />
             <button
               type="submit"
-              disabled={busy || !input.trim()}
+              disabled={busy || transcribing || !input.trim()}
               className="px-5 py-3 rounded-full bg-gradient-to-r from-[#16452d] to-[#2e8b57] text-[#fffef9] text-sm font-semibold flex items-center gap-2 disabled:opacity-50"
             >
               <Send className="w-4 h-4" />

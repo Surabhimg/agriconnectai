@@ -219,6 +219,41 @@ export function initDatabase() {
       week_label TEXT NOT NULL,
       is_simulated INTEGER NOT NULL DEFAULT 1
     );
+
+    CREATE TABLE IF NOT EXISTS invoices (
+      id TEXT PRIMARY KEY,
+      invoice_number TEXT NOT NULL UNIQUE,
+      transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE,
+      early_order_id TEXT REFERENCES early_orders(id) ON DELETE CASCADE,
+      farmer_id TEXT NOT NULL REFERENCES users(id),
+      farmer_name TEXT NOT NULL,
+      farmer_location TEXT NOT NULL DEFAULT '',
+      buyer_id TEXT NOT NULL REFERENCES users(id),
+      buyer_name TEXT NOT NULL,
+      buyer_location TEXT NOT NULL DEFAULT '',
+      crop_name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Produce',
+      grade TEXT NOT NULL DEFAULT 'Grade A',
+      hsn_code TEXT NOT NULL DEFAULT '070200',
+      quantity REAL NOT NULL,
+      unit TEXT NOT NULL,
+      unit_price REAL NOT NULL,
+      subtotal REAL NOT NULL,
+      platform_fee REAL NOT NULL DEFAULT 0,
+      gst_rate REAL NOT NULL DEFAULT 0,
+      tax_amount REAL NOT NULL DEFAULT 0,
+      advance_paid REAL NOT NULL DEFAULT 0,
+      net_payable REAL NOT NULL,
+      farmer_net_payout REAL NOT NULL,
+      middleman_savings REAL NOT NULL DEFAULT 0,
+      settlement_status TEXT NOT NULL DEFAULT 'pending' CHECK (settlement_status IN ('pending', 'advance_paid', 'paid_sandbox', 'refunded')),
+      receipt_code TEXT NOT NULL DEFAULT '',
+      verification_hash TEXT NOT NULL,
+      issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+      paid_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_invoices_farmer ON invoices(farmer_id);
+    CREATE INDEX IF NOT EXISTS idx_invoices_buyer ON invoices(buyer_id);
   `);
 
   seedInitialData();
