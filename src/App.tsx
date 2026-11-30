@@ -14,7 +14,7 @@ import { TransactionsView } from './components/TransactionsView.tsx';
 import { TradingCentreView } from './components/TradingCentreView.tsx';
 import { LogisticsPreviewView } from './components/LogisticsPreviewView.tsx';
 import { AdminOverviewView } from './components/AdminOverviewView.tsx';
-import { QuickAssistantView } from './components/QuickAssistantView.tsx';
+import { VoiceAssistantView } from './components/VoiceAssistantView.tsx';
 import { apiFetch, createLiveSocket, setAuthToken } from './lib/apiClient.ts';
 import type {
   AggregatedEarlyOrder,
@@ -346,7 +346,15 @@ function AppContent() {
             />
           }
         />
-        <Route path="/assistant" element={<QuickAssistantView />} />
+        <Route
+          path="/assistant"
+          element={
+            <VoiceAssistantView
+              user={user}
+              onChangeLanguage={handleChangeLanguage}
+            />
+          }
+        />
         <Route
           path="/admin"
           element={

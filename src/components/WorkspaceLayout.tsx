@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   Store,
@@ -22,6 +22,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { LanguageSelector } from './LanguageSelector.tsx';
 import type {
   NotificationRow,
   PlatformRole,
@@ -276,23 +277,19 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3">
-              {/* Language Switch */}
-              <div className="flex items-center bg-white/10 rounded-full p-0.5 border border-white/15">
-                {(['en', 'kn', 'hi'] as SupportedLang[]).map((code) => (
-                  <button
-                    key={code}
-                    type="button"
-                    onClick={() => onChangeLanguage(code)}
-                    className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
-                      i18n.language === code
-                        ? 'bg-[#d99a1e] text-[#14392a] font-semibold'
-                        : 'text-[#efe9d6]/85 hover:text-white'
-                    }`}
-                  >
-                    {code === 'en' ? 'EN' : code === 'kn' ? 'ಕನ್ನಡ' : 'हिन्दी'}
-                  </button>
-                ))}
-              </div>
+              <Link
+                to="/assistant?listen=1"
+                title="Open Multilingual Voice Assistant"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#d99a1e] to-[#e8b24a] text-[#14392a] text-xs font-bold shadow-sm hover:brightness-105 transition-all"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Voice AI</span>
+              </Link>
+
+              <LanguageSelector
+                currentLang={i18n.language}
+                onSelect={onChangeLanguage}
+              />
 
               {/* Theme Toggle */}
               <button

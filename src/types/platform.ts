@@ -5,7 +5,30 @@ export type PlatformRole =
   | 'trading_centre'
   | 'admin';
 
-export type SupportedLang = 'en' | 'kn' | 'hi';
+export type SupportedLang =
+  | 'en'
+  | 'kn'
+  | 'hi'
+  | 'ta'
+  | 'te'
+  | 'mr'
+  | 'ml'
+  | 'gu'
+  | 'bn'
+  | 'pa'
+  | 'or'
+  | 'ur'
+  | 'as'
+  | 'kok'
+  | 'ks'
+  | 'mni'
+  | 'ne'
+  | 'sa'
+  | 'sd'
+  | 'mai'
+  | 'doi'
+  | 'brx'
+  | 'sat';
 
 export interface PlatformUser {
   id: string;

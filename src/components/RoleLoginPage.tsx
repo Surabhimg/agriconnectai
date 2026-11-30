@@ -20,6 +20,7 @@ import type { DemoAccountRow, PlatformRole, PlatformUser, SupportedLang } from '
 import { SCHEDULED_INDIAN_LANGUAGES } from '../i18n/i18n.ts';
 import { apiFetch, setAuthToken } from '../lib/apiClient.ts';
 import { ResilientImage } from './ResilientImage.tsx';
+import { LanguageSelector } from './LanguageSelector.tsx';
 
 interface RoleLoginPageProps {
   darkMode: boolean;
@@ -159,32 +160,19 @@ export const RoleLoginPage: React.FC<RoleLoginPageProps> = ({
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Language Switcher */}
-          <div className="flex items-center bg-white/10 rounded-full p-1 border border-white/15">
-            {(['en', 'kn', 'hi'] as SupportedLang[]).map((code) => (
-              <button
-                key={code}
-                type="button"
-                onClick={() => handleSwitchLanguage(code)}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                  preferredLang === code
-                    ? 'bg-[#d99a1e] text-[#14392a] font-semibold'
-                    : 'text-[#efe9d6]/80 hover:text-white'
-                }`}
-              >
-                {code === 'en' ? 'EN' : code === 'kn' ? 'ಕನ್ನಡ' : 'हिन्दी'}
-              </button>
-            ))}
-          </div>
+          <LanguageSelector
+            currentLang={preferredLang}
+            onSelect={handleSwitchLanguage}
+          />
 
           <button
             type="button"
             onClick={() => setShowAllLangs((v) => !v)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs text-[#efe9d6] transition-colors"
-            title="22 Scheduled Indian Languages Architecture"
+            title="All 22 Scheduled Indian Languages Active"
           >
             <Languages className="w-3.5 h-3.5 text-[#e8b24a]" />
-            <span className="hidden sm:inline">22 Languages Ready</span>
+            <span className="hidden sm:inline">All 22 Scheduled</span>
           </button>
 
           <button
@@ -203,7 +191,7 @@ export const RoleLoginPage: React.FC<RoleLoginPageProps> = ({
           <div className="rounded-2xl bg-[#fffef9] dark:bg-[#18231a] text-[#1c2b1f] dark:text-[#efe9d6] p-4 border border-[#e3dac0] dark:border-[#2b3a2c] shadow-lg">
             <div className="flex items-center justify-between mb-2">
               <div className="text-xs font-semibold uppercase tracking-wider text-[#667060] dark:text-[#a8b5a0]">
-                22 Scheduled Indian Languages Architecture (English, Kannada & Hindi Active)
+                All 23 Active Languages (English + 22 Scheduled Indian Languages — Click to Switch)
               </div>
               <button
                 type="button"
@@ -213,18 +201,23 @@ export const RoleLoginPage: React.FC<RoleLoginPageProps> = ({
                 Close
               </button>
             </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
+            <div className="flex flex-wrap gap-2 text-xs">
               {SCHEDULED_INDIAN_LANGUAGES.map((lang) => (
-                <span
+                <button
                   key={lang.code}
-                  className={
-                    lang.active
-                      ? 'font-semibold text-[#16452d] dark:text-[#6cc08a]'
-                      : 'text-[#667060] dark:text-[#93a08b]'
-                  }
+                  type="button"
+                  onClick={() => {
+                    handleSwitchLanguage(lang.code);
+                    setShowAllLangs(false);
+                  }}
+                  className={`px-3 py-1 rounded-full border transition-colors ${
+                    preferredLang === lang.code
+                      ? 'bg-[#16452d] text-[#fffef9] border-[#16452d] font-semibold'
+                      : 'bg-[#f3efe0]/70 dark:bg-[#111b13] border-[#e3dac0] dark:border-[#2b3a2c] hover:border-[#d99a1e]'
+                  }`}
                 >
-                  {lang.native} ({lang.label}){lang.active ? ' · Active' : ''}
-                </span>
+                  {lang.native} ({lang.label})
+                </button>
               ))}
             </div>
           </div>
@@ -455,9 +448,11 @@ export const RoleLoginPage: React.FC<RoleLoginPageProps> = ({
                       onChange={(e) => handleSwitchLanguage(e.target.value as SupportedLang)}
                       className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-[#f3efe0]/70 dark:bg-[#0f1710] border border-[#e3dac0] dark:border-[#2b3a2c] text-sm focus:outline-none focus:border-[#2e8b57]"
                     >
-                      <option value="en">English (Active)</option>
-                      <option value="kn">ಕನ್ನಡ — Kannada (Active)</option>
-                      <option value="hi">हिन्दी — Hindi (Active)</option>
+                      {SCHEDULED_INDIAN_LANGUAGES.map((lang) => (
+                        <option key={lang.code} value={lang.code}>
+                          {lang.native} — {lang.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>

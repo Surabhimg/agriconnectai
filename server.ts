@@ -5,7 +5,13 @@ import crypto from 'node:crypto';
 import express from 'express';
 import type { Response } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GoogleGenAI } from '@google/genai';
+import {
+  GoogleGenAI,
+  Type,
+  type Content,
+  type FunctionDeclaration,
+  type Part,
+} from '@google/genai';
 import { initDatabase, sqlite } from './server/db.ts';
 import {
   rateLimit,
@@ -18,6 +24,32 @@ import {
 } from './server/auth.ts';
 
 initDatabase();
+
+const SUPPORTED_LANGUAGE_NAMES: Record<string, string> = {
+  en: 'English',
+  kn: 'Kannada (ಕನ್ನಡ)',
+  hi: 'Hindi (हिन्दी)',
+  ta: 'Tamil (தமிழ்)',
+  te: 'Telugu (తెలుగు)',
+  mr: 'Marathi (मराठी)',
+  ml: 'Malayalam (മലയാളം)',
+  gu: 'Gujarati (ગુજરાતી)',
+  bn: 'Bengali (বাংলা)',
+  pa: 'Punjabi (ਪੰਜਾਬੀ)',
+  or: 'Odia (ଓଡ଼ିଆ)',
+  ur: 'Urdu (اردو)',
+  as: 'Assamese (অসমীয়া)',
+  kok: 'Konkani (कोंकणी)',
+  ks: 'Kashmiri (कॉशुर)',
+  mni: 'Manipuri (মৈতৈলোন্)',
+  ne: 'Nepali (नेपाली)',
+  sa: 'Sanskrit (संस्कृतम्)',
+  sd: 'Sindhi (सिन्धी)',
+  mai: 'Maithili (मैथिली)',
+  doi: 'Dogri (डोगरी)',
+  brx: 'Bodo (बड़ो)',
+  sat: 'Santali (ᱥᱟᱱᱛᱟᱲᱤ)',
+};
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -202,7 +234,10 @@ app.post('/api/auth/verify-otp', (req, res) => {
       }
     | undefined;
 
-  const lang = ['en', 'kn', 'hi'].includes(preferredLanguage) ? preferredLanguage : 'en';
+  const lang =
+    typeof preferredLanguage === 'string' && SUPPORTED_LANGUAGE_NAMES[preferredLanguage]
+      ? preferredLanguage
+      : 'en';
 
   if (!user) {
     const id = `usr_${role}_${crypto.randomBytes(4).toString('hex')}`;
@@ -247,7 +282,10 @@ app.post('/api/auth/verify-otp', (req, res) => {
     }
 
     user = sqlite.prepare('SELECT * FROM users WHERE id = ?').get(id) as typeof user;
-  } else if (preferredLanguage && ['en', 'kn', 'hi'].includes(preferredLanguage)) {
+  } else if (
+    typeof preferredLanguage === 'string' &&
+    SUPPORTED_LANGUAGE_NAMES[preferredLanguage]
+  ) {
     sqlite.prepare('UPDATE users SET preferred_language = ? WHERE id = ?').run(preferredLanguage, user.id);
     user.preferred_language = preferredLanguage;
   }
@@ -297,9 +335,10 @@ app.put('/api/profile', requireAuth, (req: AuthedRequest, res: Response) => {
     typeof location === 'string' && location.trim().length >= 2
       ? location.trim()
       : req.user!.location;
-  const nextLang = ['en', 'kn', 'hi'].includes(preferredLanguage)
-    ? preferredLanguage
-    : req.user!.language;
+  const nextLang =
+    typeof preferredLanguage === 'string' && SUPPORTED_LANGUAGE_NAMES[preferredLanguage]
+      ? preferredLanguage
+      : req.user!.language;
 
   sqlite
     .prepare('UPDATE users SET full_name = ?, location = ?, preferred_language = ? WHERE id = ?')
@@ -1097,7 +1136,320 @@ app.post('/api/notifications/read-all', requireAuth, (req: AuthedRequest, res: R
   res.json({ ok: true });
 });
 
-// --- Server-side Gemini Agricultural Assistant (expanded with live DB tools in Phase 5) ---
+// --- Server-side Multilingual Gemini Tool-Calling Voice & Agricultural Assistant ---
+const AGRI_TOOL_DECLARATIONS: FunctionDeclaration[] = [
+  {
+    name: 'get_active_bids',
+    description:
+      'Fetch live crop listings and active bids for the signed-in user or matching a crop name.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        cropName: {
+          type: Type.STRING,
+          description: 'Optional crop keyword such as tomato, ragi, turmeric, or coffee.',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_market_prices',
+    description:
+      'Fetch regional simulated APMC market prices, transport cost per kg, and net realization per hub.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        cropName: {
+          type: Type.STRING,
+          description: 'Optional crop name to filter market prices.',
+        },
+      },
+    },
+  },
+  {
+    name: 'forecast_price',
+    description:
+      'Compute a 4-week simulated linear trend price forecast (INR/kg) for a given crop.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        cropName: {
+          type: Type.STRING,
+          description: 'Crop name to forecast (e.g. Tomatoes, Finger Millet, Turmeric, Coffee).',
+        },
+      },
+      required: ['cropName'],
+    },
+  },
+  {
+    name: 'estimate_transport_cost',
+    description:
+      'Estimate freight cost and recommend vehicle type (Refrigerated Van vs Mini Truck) based on weight, distance, and perishability.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        weightKg: {
+          type: Type.NUMBER,
+          description: 'Load weight in kilograms.',
+        },
+        distanceKm: {
+          type: Type.NUMBER,
+          description: 'Estimated route distance in kilometers.',
+        },
+        isPerishable: {
+          type: Type.BOOLEAN,
+          description: 'True if crop is perishable and needs cold-chain transport.',
+        },
+      },
+      required: ['weightKg', 'distanceKm'],
+    },
+  },
+  {
+    name: 'get_rewards_and_early_orders',
+    description:
+      'Get the signed-in user reward points, tier, wallet balance, and active perishable early orders.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: 'track_shipments',
+    description: 'Track active shipments and cold-chain logistics status for the current user.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: 'recommend_buyers',
+    description:
+      'List active buyers and recent high bidders on the platform to help farmers discover buyers.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        cropName: {
+          type: Type.STRING,
+          description: 'Optional crop keyword.',
+        },
+      },
+    },
+  },
+];
+
+function executeAgriTool(
+  name: string,
+  args: Record<string, unknown>,
+  userId: string,
+  userRole: Role,
+): { result: unknown; label: string; routeHint?: string } {
+  const cropFilter = typeof args?.cropName === 'string' ? args.cropName.trim().toLowerCase() : '';
+
+  if (name === 'get_active_bids') {
+    const listings = sqlite
+      .prepare(
+        `SELECT id, crop_name, farmer_id, farmer_name, quantity, unit, min_price, expected_price,
+                highest_bid, bid_count, location, is_perishable, harvest_date, status
+         FROM crop_listings WHERE status != 'removed' ORDER BY created_at DESC LIMIT 12`,
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const filteredListings = cropFilter
+      ? listings.filter((l) => String(l.crop_name).toLowerCase().includes(cropFilter))
+      : listings;
+
+    const myBids = sqlite
+      .prepare(
+        `SELECT b.id, b.listing_id, b.buyer_name, b.amount, b.quantity, b.status, c.crop_name, c.unit
+         FROM bids b JOIN crop_listings c ON c.id = b.listing_id
+         WHERE b.farmer_id = ? OR b.buyer_id = ?
+         ORDER BY b.created_at DESC LIMIT 10`,
+      )
+      .all(userId, userId);
+
+    return {
+      label: 'Active Bids & Listings',
+      routeHint: userRole === 'farmer' ? '/my-crops' : '/marketplace',
+      result: { listings: filteredListings, userBids: myBids },
+    };
+  }
+
+  if (name === 'get_market_prices') {
+    const rows = sqlite
+      .prepare('SELECT crop_name, market_hub, price_per_kg, transport_cost_per_kg, week_label FROM market_prices')
+      .all() as Array<{
+      crop_name: string;
+      market_hub: string;
+      price_per_kg: number;
+      transport_cost_per_kg: number;
+      week_label: string;
+    }>;
+
+    const matched = cropFilter
+      ? rows.filter((r) => {
+          const c = r.crop_name.toLowerCase();
+          const tomatoMatch =
+            /tomato|ಟೊಮೇಟೊ|टमाटर|टोमॅटो|தக்காளி|టమోటా|തക്കാളി|ટામેટ|টমেটো|ਟਮਾਟਰ|ଟମାଟୋ|ٹماٹر|বিলাহী|गोलभेडा|रक्तफल|ٽماٽ|बांलाय|ᱴᱚᱢᱟᱴᱚ/.test(
+              cropFilter,
+            ) && c.includes('tomato');
+          const ragiMatch =
+            /ragi|ರಾಗಿ|रागी|கேழ்வரகு|రాగి|नाचणी|തിന|રાગી|রাগি|ਰਾਗੀ/.test(cropFilter) &&
+            c.includes('ragi');
+          const turmericMatch =
+            /turmeric|ಅರಿಶಿನ|हल्दी|हळद|மஞ்சள்|పసుపు|മഞ്ഞൾ|હળદર|হলুদ|ਹਲਦੀ|ହଳଦୀ|ہلدی/.test(
+              cropFilter,
+            ) && c.includes('turmeric');
+          return c.includes(cropFilter) || tomatoMatch || ragiMatch || turmericMatch;
+        })
+      : rows;
+
+    const enriched = (matched.length > 0 ? matched : rows).map((r) => ({
+      ...r,
+      net_realization_per_kg: Number((r.price_per_kg - r.transport_cost_per_kg).toFixed(2)),
+      note: 'Simulated Market Benchmark',
+    }));
+
+    return {
+      label: 'Simulated Market Benchmarks',
+      routeHint: '/trading-centre',
+      result: { hubs: enriched },
+    };
+  }
+
+  if (name === 'forecast_price') {
+    const cropRaw = cropFilter || 'tomatoes';
+    const baseRow = sqlite
+      .prepare('SELECT crop_name, market_hub, price_per_kg FROM market_prices')
+      .all() as Array<{ crop_name: string; market_hub: string; price_per_kg: number }>;
+
+    const matched = baseRow.filter((r) => r.crop_name.toLowerCase().includes(cropRaw));
+    const avgPrice =
+      matched.length > 0
+        ? matched.reduce((s, r) => s + r.price_per_kg, 0) / matched.length
+        : 32;
+
+    const forecast = [1, 2, 3, 4].map((wk) => ({
+      week: `Week +${wk} (Simulated Forecast)`,
+      projected_price_per_kg: Number((avgPrice * (1 + wk * 0.032)).toFixed(2)),
+    }));
+
+    return {
+      label: '4-Week Simulated Price Forecast',
+      routeHint: '/trading-centre',
+      result: { crop: cropRaw, currentAvgPerKg: Number(avgPrice.toFixed(2)), forecast },
+    };
+  }
+
+  if (name === 'estimate_transport_cost') {
+    const weightKg = Math.max(10, Number(args?.weightKg) || 200);
+    const distanceKm = Math.max(5, Number(args?.distanceKm) || 120);
+    const isPerishable = Boolean(args?.isPerishable);
+    const vehicle = isPerishable || weightKg <= 1500 ? (isPerishable ? 'Refrigerated Van' : 'Mini Truck') : 'Medium Agri Truck';
+    const perKm = isPerishable ? 24 : weightKg > 1500 ? 28 : 18;
+    const estimatedCost = Math.round(distanceKm * perKm + 350);
+
+    return {
+      label: 'Freight & Cold-Chain Estimator',
+      routeHint: '/logistics',
+      result: {
+        recommendedVehicle: vehicle,
+        weightKg,
+        distanceKm,
+        perKmRateInr: perKm,
+        estimatedTotalCostInr: estimatedCost,
+        costPerKgInr: Number((estimatedCost / weightKg).toFixed(2)),
+      },
+    };
+  }
+
+  if (name === 'get_rewards_and_early_orders') {
+    const rewards = sqlite.prepare('SELECT points, tier FROM rewards WHERE user_id = ?').get(userId);
+    const wallet = sqlite.prepare('SELECT balance, low_balance_threshold FROM wallets WHERE user_id = ?').get(userId);
+    const earlyOrders = sqlite
+      .prepare(
+        `SELECT id, crop_name, quantity, unit, locked_price, advance_amount, harvest_date, status
+         FROM early_orders WHERE farmer_id = ? OR buyer_id = ? ORDER BY created_at DESC LIMIT 6`,
+      )
+      .all(userId, userId);
+
+    return {
+      label: 'Rewards, Wallet & Early Orders',
+      routeHint: userRole === 'farmer' ? '/rewards' : '/early-orders',
+      result: { rewards, wallet, earlyOrders },
+    };
+  }
+
+  if (name === 'track_shipments') {
+    const rows = sqlite
+      .prepare(
+        `SELECT id, crop_name, pickup_location, dropoff_location, weight_kg, vehicle_type, estimated_cost, status, is_cold_chain
+         FROM shipments WHERE farmer_id = ? OR buyer_id = ? OR partner_id = ? OR status = 'searching'
+         ORDER BY created_at DESC LIMIT 6`,
+      )
+      .all(userId, userId, userId);
+
+    return {
+      label: 'Shipment Tracker',
+      routeHint: '/logistics',
+      result: { shipments: rows },
+    };
+  }
+
+  if (name === 'recommend_buyers') {
+    const buyers = sqlite
+      .prepare(
+        `SELECT u.full_name, u.location, bp.buyer_type
+         FROM users u LEFT JOIN buyer_profiles bp ON bp.user_id = u.id
+         WHERE u.role = 'buyer' LIMIT 6`,
+      )
+      .all();
+
+    return {
+      label: 'Recommended Buyers',
+      routeHint: '/marketplace',
+      result: { activeBuyers: buyers },
+    };
+  }
+
+  return { label: name, result: { error: 'Unknown tool requested.' } };
+}
+
+function stripMarkdownForSpeech(text: string): string {
+  return text
+    .replace(/[*_`#>~]/g, '')
+    .replace(/\[(.*?)\]\(.*?\)/g, '$1')
+    .replace(/\n{2,}/g, '. ')
+    .replace(/\n/g, ', ')
+    .trim();
+}
+
+async function generateWithRetry(
+  ai: GoogleGenAI,
+  contents: Content[],
+  systemInstruction: string,
+) {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          systemInstruction,
+          tools: [{ functionDeclarations: AGRI_TOOL_DECLARATIONS }],
+        },
+      });
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient503 = msg.includes('503') || msg.includes('UNAVAILABLE');
+      if (!isTransient503 || attempt === 1) break;
+      await new Promise((r) => setTimeout(r, 900));
+    }
+  }
+  throw lastErr;
+}
+
 app.post('/api/ai/assistant', requireAuth, async (req: AuthedRequest, res: Response) => {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -1106,35 +1458,106 @@ app.post('/api/ai/assistant', requireAuth, async (req: AuthedRequest, res: Respo
     });
     return;
   }
-  const { message, language } = req.body ?? {};
+  const { message, language, history } = req.body ?? {};
   if (typeof message !== 'string' || !message.trim()) {
-    res.status(400).json({ error: 'Please enter a message.' });
+    res.status(400).json({ error: 'Please enter or speak a message.' });
     return;
   }
+
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 
-  const activeListings = sqlite
-    .prepare('SELECT crop_name, quantity, unit, expected_price, highest_bid, location, is_perishable FROM crop_listings WHERE status != \'removed\' LIMIT 8')
-    .all();
-  const simPrices = sqlite.prepare('SELECT crop_name, market_hub, price_per_kg, transport_cost_per_kg FROM market_prices').all();
+  const targetLang =
+    typeof language === 'string' && SUPPORTED_LANGUAGE_NAMES[language]
+      ? SUPPORTED_LANGUAGE_NAMES[language]
+      : 'English';
+
+  const systemInstruction = `You are AgriConnect AI Voice & Trading Assistant, helping ${req.user!.fullName} (role: ${req.user!.role}, location: ${req.user!.location}).
+ALWAYS reply clearly, warmly, and concisely in ${targetLang} so it works smoothly both on screen and when read aloud via voice synthesis.
+Always call the provided tools whenever the user asks about crop prices, active bids, market hubs, price forecasts, transport costs, rewards, early orders, shipments, or buyers.
+Always label regional benchmark prices and forecasts as Simulated Market Benchmarks / Forecasts when citing them, and keep numbers clear.`;
+
+  const conversation: Content[] = [];
+  if (Array.isArray(history)) {
+    for (const item of history.slice(-6)) {
+      if (
+        item &&
+        (item.role === 'user' || item.role === 'assistant') &&
+        typeof item.text === 'string' &&
+        item.text.trim()
+      ) {
+        conversation.push({
+          role: item.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: item.text.trim() }],
+        });
+      }
+    }
+  }
+  conversation.push({ role: 'user', parts: [{ text: message.trim() }] });
+
+  const toolsUsed = new Set<string>();
+  let suggestedRoute: string | null = null;
 
   try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: message.trim(),
-      config: {
-        systemInstruction: `You are AgriConnect AI, helping farmers, buyers, logistics partners, and trading centres in ${language === 'kn' ? 'Kannada (ಕನ್ನಡ)' : language === 'hi' ? 'Hindi (हिन्दी)' : 'English'}.
-Only cite real listings or clearly labelled Simulated market data below—never invent live prices:
-Listings: ${JSON.stringify(activeListings)}
-Simulated Market Benchmarks: ${JSON.stringify(simPrices)}`,
-      },
+    let response = await generateWithRetry(ai, conversation, systemInstruction);
+
+    for (let step = 0; step < 3; step++) {
+      const calls = response.functionCalls;
+      const modelContent = response.candidates?.[0]?.content;
+      if (!calls || calls.length === 0 || !modelContent) {
+        break;
+      }
+
+      conversation.push(modelContent);
+      const responseParts: Part[] = [];
+
+      for (const call of calls) {
+        const exec = executeAgriTool(
+          call.name || '',
+          (call.args as Record<string, unknown>) || {},
+          req.user!.id,
+          req.user!.role,
+        );
+        toolsUsed.add(exec.label);
+        if (exec.routeHint && !suggestedRoute) {
+          suggestedRoute = exec.routeHint;
+        }
+        responseParts.push({
+          functionResponse: {
+            id: call.id,
+            name: call.name || '',
+            response: { output: exec.result },
+          },
+        });
+      }
+
+      conversation.push({ role: 'user', parts: responseParts });
+      response = await generateWithRetry(ai, conversation, systemInstruction);
+    }
+
+    const reply = response.text?.trim() || 'Unable to generate a response right now.';
+    res.json({
+      reply,
+      speechText: stripMarkdownForSpeech(reply),
+      toolsUsed: Array.from(toolsUsed),
+      suggestedRoute,
     });
-    res.json({ reply: response.text || 'Unable to generate response.' });
   } catch (err: unknown) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Gemini request failed.' });
+    const raw = err instanceof Error ? err.message : 'Gemini request failed.';
+    if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
+      res.status(429).json({
+        error: 'Voice AI rate limit reached (requests per minute). Please wait 15 seconds and try again.',
+      });
+      return;
+    }
+    res.status(502).json({
+      error:
+        raw.includes('UNAVAILABLE') || raw.includes('503')
+          ? 'The AI service is momentarily busy. Please tap Send or Speak again in a few seconds.'
+          : raw,
+    });
   }
 });
 
