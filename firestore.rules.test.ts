@@ -1,0 +1,103 @@
+/**
+ * Firestore Security Rules Test Suite (Dirty Dozen Verification)
+ * Verifies against the invariants documented in security_spec.md.
+ */
+
+export const DIRTY_DOZEN_PAYLOADS = [
+  {
+    id: 1,
+    name: 'Self-Assigned Admin Role',
+    collection: 'users/attacker_uid',
+    operation: 'create',
+    payload: { uid: 'attacker_uid', role: 'admin', fullName: 'Eve', phone: '9999999999', email: 'eve@example.com', preferredLanguage: 'en', status: 'active' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Cross-User PII Read',
+    collection: 'users/victim_uid',
+    operation: 'get',
+    payload: {},
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Blanket User List Scrape',
+    collection: 'users',
+    operation: 'list',
+    payload: {},
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Ghost Field Shadow Update',
+    collection: 'cropListings/listing_1',
+    operation: 'update',
+    payload: { expectedPrice: 4000, isVerified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Cross-Farmer Listing Hijack',
+    collection: 'cropListings/other_farmer_listing',
+    operation: 'update',
+    payload: { expectedPrice: 100 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Orphan Bid Injection',
+    collection: 'bids/bid_orphan',
+    operation: 'create',
+    payload: { listingId: 'nonexistent_999', amount: 3000 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Buyer Self-Accepting Bid',
+    collection: 'bids/bid_1',
+    operation: 'update',
+    payload: { status: 'accepted' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Arbitrary Wallet Balance Inflation',
+    collection: 'wallets/buyer_uid',
+    operation: 'update',
+    payload: { balance: 9999999 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Arbitrary Reward Points Inflation',
+    collection: 'rewards/farmer_uid',
+    operation: 'update',
+    payload: { points: 50000 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Terminal Transaction Mutation',
+    collection: 'transactions/completed_tx',
+    operation: 'update',
+    payload: { status: 'cancelled' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Oversized ID Poisoning',
+    collection: `cropListings/${'a'.repeat(300)}`,
+    operation: 'create',
+    payload: { cropName: 'Ragi' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Client-Forged Timestamp',
+    collection: 'cropListings/listing_backdated',
+    operation: 'create',
+    payload: { cropName: 'Ragi', createdAt: '2020-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+];

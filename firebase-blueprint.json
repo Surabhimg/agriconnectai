@@ -1,0 +1,661 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with role-specific fields for farmers, buyers, and administrators.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user UID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["farmer", "buyer", "admin"],
+          "description": "Account role on AgriConnect AI."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Farmer full name, buyer contact/business name, or admin name."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "description": "Contact phone number."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120,
+          "description": "Verified email address."
+        },
+        "villageDistrict": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Village and district for farmers."
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "State for farmers."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "City or trading hub location for buyers."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "kn"],
+          "description": "Preferred UI language (English or Kannada)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"],
+          "description": "Account moderation status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "role", "fullName", "phone", "email", "preferredLanguage", "status", "createdAt", "updatedAt"]
+    },
+    "CropListing": {
+      "title": "CropListing",
+      "description": "Direct farm crop listing available for competitive buyer bidding.",
+      "type": "object",
+      "properties": {
+        "farmerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the listing farmer."
+        },
+        "farmerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Public display name of the farmer."
+        },
+        "cropName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Name of the crop."
+        },
+        "cropType": {
+          "type": "string",
+          "enum": ["Grains & Millets", "Spices", "Coffee & Plantation", "Vegetables", "Pulses & Oilseeds", "Fruits"],
+          "description": "Crop category."
+        },
+        "quantity": {
+          "type": "number",
+          "description": "Available harvest quantity."
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["Quintal", "Kg", "Ton", "Bag (50kg)"],
+          "description": "Measurement unit."
+        },
+        "expectedPrice": {
+          "type": "number",
+          "description": "Farmer expected price per unit in INR."
+        },
+        "location": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Farm village, district, and state."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 600,
+          "description": "Harvest quality, moisture, grade, and packaging details."
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120000,
+          "pattern": "^(/src/assets/images/[a-zA-Z0-9_\\.\\-]+|data:image/jpeg;base64,[A-Za-z0-9+/=]+)$",
+          "description": "Verified local asset path or compressed JPEG data URL."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["available", "bidding", "sold", "inactive"],
+          "description": "Current listing lifecycle status."
+        },
+        "highestBid": {
+          "type": "number",
+          "description": "Current highest bid price per unit in INR."
+        },
+        "bidCount": {
+          "type": "integer",
+          "description": "Number of submitted bids on this listing."
+        },
+        "isSample": {
+          "type": "boolean",
+          "description": "Marks clearly labelled demonstration sample listings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of listing creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["farmerId", "farmerName", "cropName", "cropType", "quantity", "unit", "expectedPrice", "location", "description", "imageUrl", "status", "highestBid", "bidCount", "isSample", "createdAt", "updatedAt"]
+    },
+    "Bid": {
+      "title": "Bid",
+      "description": "Competitive bid submitted by a buyer on a crop listing.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target crop listing document ID."
+        },
+        "cropName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Name of the crop being bid on."
+        },
+        "farmerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner farmer UID of the target listing."
+        },
+        "buyerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Submitting buyer UID."
+        },
+        "buyerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Public display name of the buyer or business."
+        },
+        "buyerLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Buyer hub or city."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Bid price per unit in INR."
+        },
+        "quantity": {
+          "type": "number",
+          "description": "Bid quantity."
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["Quintal", "Kg", "Ton", "Bag (50kg)"],
+          "description": "Quantity unit."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional pickup or quality note from the buyer."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected", "withdrawn"],
+          "description": "Bid negotiation status."
+        },
+        "isSampleBid": {
+          "type": "boolean",
+          "description": "Whether this bid is a demonstration sample bid."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of bid creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of bid status update."
+        }
+      },
+      "required": ["listingId", "cropName", "farmerId", "buyerId", "buyerName", "buyerLocation", "amount", "quantity", "unit", "note", "status", "isSampleBid", "createdAt", "updatedAt"]
+    },
+    "TradeTransaction": {
+      "title": "TradeTransaction",
+      "description": "Recorded crop trade created when a farmer confirms acceptance of a buyer bid.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Associated crop listing ID."
+        },
+        "bidId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Accepted bid ID."
+        },
+        "farmerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Seller farmer UID."
+        },
+        "farmerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Seller farmer display name."
+        },
+        "buyerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Buyer UID."
+        },
+        "buyerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Buyer display name."
+        },
+        "cropName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Traded crop name."
+        },
+        "quantity": {
+          "type": "number",
+          "description": "Agreed crop quantity."
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["Quintal", "Kg", "Ton", "Bag (50kg)"],
+          "description": "Measurement unit."
+        },
+        "agreedPrice": {
+          "type": "number",
+          "description": "Agreed price per unit in INR."
+        },
+        "totalValue": {
+          "type": "number",
+          "description": "Total agreed trade value in INR."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed", "in_transit", "completed", "cancelled"],
+          "description": "Trade fulfillment status."
+        },
+        "isSample": {
+          "type": "boolean",
+          "description": "Marks sample demonstration transactions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of transaction creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last status update."
+        }
+      },
+      "required": ["listingId", "bidId", "farmerId", "farmerName", "buyerId", "buyerName", "cropName", "quantity", "unit", "agreedPrice", "totalValue", "status", "isSample", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Buyer demonstration prepaid wallet (demo balance only, no real money).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner user UID."
+        },
+        "balance": {
+          "type": "number",
+          "description": "Current demonstration INR balance."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR"],
+          "description": "Display currency."
+        },
+        "isDemo": {
+          "type": "boolean",
+          "description": "Always true for demonstration wallet."
+        },
+        "lastTxId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Most recent walletTransaction document ID for atomic validation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Wallet creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Wallet update timestamp."
+        }
+      },
+      "required": ["userId", "balance", "currency", "isDemo", "lastTxId", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Audit log entry for demonstration wallet balance changes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner user UID."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["demo_credit", "bid_hold", "purchase_debit", "demo_refund"],
+          "description": "Transaction category."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Signed or unsigned demo amount in INR."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "Activity summary."
+        },
+        "referenceId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Linked listing, bid, or transaction ID."
+        },
+        "isDemo": {
+          "type": "boolean",
+          "description": "Always true for demo ledger entries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        }
+      },
+      "required": ["userId", "type", "amount", "description", "referenceId", "isDemo", "createdAt"]
+    },
+    "RewardAccount": {
+      "title": "RewardAccount",
+      "description": "Farmer reward points balance earned from verified platform demo activities.",
+      "type": "object",
+      "properties": {
+        "farmerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Farmer UID."
+        },
+        "points": {
+          "type": "integer",
+          "description": "Total accumulated demo reward points."
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["Seedling", "Harvester", "Gold Grower"],
+          "description": "Reward tier label."
+        },
+        "lastTxId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Most recent rewardTransaction document ID for atomic verification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update timestamp."
+        }
+      },
+      "required": ["farmerId", "points", "tier", "lastTxId", "createdAt", "updatedAt"]
+    },
+    "RewardTransaction": {
+      "title": "RewardTransaction",
+      "description": "Audit log entry for farmer reward points awarded from platform activities.",
+      "type": "object",
+      "properties": {
+        "farmerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Farmer UID."
+        },
+        "points": {
+          "type": "integer",
+          "description": "Points earned."
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["welcome_bonus", "listing_bonus", "sale_completed", "profile_verified"],
+          "description": "Activity rule that triggered the points."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "Reason for reward points."
+        },
+        "referenceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Linked crop listing or transaction ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        }
+      },
+      "required": ["farmerId", "points", "actionType", "description", "referenceId", "createdAt"]
+    },
+    "EquipmentItem": {
+      "title": "EquipmentItem",
+      "description": "Agricultural equipment and tools listed in the equipment marketplace.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Equipment title."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Sensors & IoT", "Irrigation", "Sprayers", "Soil & Tillage", "Harvesting"],
+          "description": "Equipment category."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500,
+          "description": "Equipment specification and usage details."
+        },
+        "samplePrice": {
+          "type": "number",
+          "description": "Sample reference price in INR."
+        },
+        "sellerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Equipment dealer or supplier name."
+        },
+        "sellerLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Dealer location."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Verified local asset path or icon key."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Availability flag."
+        },
+        "isSample": {
+          "type": "boolean",
+          "description": "Marks sample equipment listings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        }
+      },
+      "required": ["name", "category", "description", "samplePrice", "sellerName", "sellerLocation", "imageUrl", "isActive", "isSample", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification for bids, acceptances, transactions, and reward updates.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Recipient user UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Short notification headline."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300,
+          "description": "Notification details."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["bid_received", "bid_accepted", "bid_rejected", "transaction_created", "reward_earned"],
+          "description": "Notification event category."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the user has read this notification."
+        },
+        "referenceId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Related listing, bid, or transaction ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        }
+      },
+      "required": ["userId", "title", "message", "type", "read", "referenceId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles with PII, strictly readable and writable only by the owner or verified admin."
+    },
+    "/cropListings/{listingId}": {
+      "schema": { "$ref": "#/entities/CropListing" },
+      "description": "Direct farmer crop listings for marketplace browsing and competitive bidding."
+    },
+    "/bids/{bidId}": {
+      "schema": { "$ref": "#/entities/Bid" },
+      "description": "Competitive buyer bids linked to cropListings."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TradeTransaction" },
+      "description": "Agreed crop trade transactions between farmers and buyers."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Buyer demonstration prepaid wallets with atomic ledger enforcement."
+    },
+    "/walletTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Demonstration wallet transaction history entries."
+    },
+    "/rewards/{farmerId}": {
+      "schema": { "$ref": "#/entities/RewardAccount" },
+      "description": "Farmer reward points balance with atomic activity ledger enforcement."
+    },
+    "/rewardTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/RewardTransaction" },
+      "description": "Farmer reward point activity history entries."
+    },
+    "/equipment/{equipmentId}": {
+      "schema": { "$ref": "#/entities/EquipmentItem" },
+      "description": "Agricultural tools and equipment marketplace catalog."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User-scoped notifications for bidding and transaction events."
+    }
+  }
+}
